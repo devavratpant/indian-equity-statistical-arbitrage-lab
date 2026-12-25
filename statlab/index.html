@@ -1,0 +1,69 @@
+<!doctype html><meta charset="utf-8"><title>Stat Arb Lab</title><script src="/plotly.js"></script>
+<style>
+body{margin:0;background:#0b1018;color:#c9d1dc;font:12px/1.4 "IBM Plex Sans",Segoe UI,sans-serif;font-variant-numeric:tabular-nums}
+header{display:flex;gap:24px;padding:6px 10px;border-bottom:1px solid #2a3444;background:#111824}b{color:#ffb000}
+.w{display:flex;min-height:95vh}nav{width:150px;border-right:1px solid #2a3444}
+nav div{padding:6px 10px;cursor:pointer}nav .on{color:#ffb000;background:#151f2e}nav .off{color:#566173;cursor:default}
+main{flex:1;padding:8px;min-width:0}section{display:none}section.on{display:block}
+input,button{background:#151d2a;color:#dbe3ee;border:1px solid #2f3b4f;padding:3px 6px;font:inherit}button{color:#4fd1e8;cursor:pointer}
+table{border-collapse:collapse;width:100%;margin-top:6px}td,th{border-bottom:1px solid #222c3b;padding:2px 8px;text-align:right;white-space:nowrap}
+th{color:#ffb000;cursor:pointer}td:first-child,th:first-child{text-align:left}tbody tr:hover{background:#17233a}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:6px}.g>div{height:280px;border:1px solid #2a3444}.msg{color:#ffb000;padding:4px 0}
+</style>
+<header><b>STATISTICAL ARBITRAGE LAB</b><span id="hd"></span><span>Theoretical cash research · paper only</span></header>
+<div class="w"><nav id="nav"></nav><main>
+<section id="s0"><input type="date" id="from"> <input type="date" id="to"> <button onclick="go()">Fetch market data</button>
+ <button onclick="review()">Review price jumps and gaps</button> <button onclick="review(1)">Review study universe</button> Import bhavcopy <input type="file" id="file" multiple onchange="imp()"><div class="msg" id="job"></div><div id="rev"></div><div id="hist"></div></section>
+<section id="s1">Symbols <input id="sym" size="90" value="HDFCBANK,ICICIBANK,AXISBANK,KOTAKBANK,SBIN,TCS,INFY,HCLTECH,WIPRO,TECHM">
+ <button onclick="disc()">Run discovery</button> <input placeholder="filter" oninput="q=this.value.toUpperCase();draw()"> <button onclick="csv(rows,'pairs')">Export CSV</button>
+ <div class="msg" id="dm">Click a row to open the pair.</div><div id="pairs"></div></section>
+<section id="s2">A <input id="a" size="11"> B <input id="bb" size="11"> Entry <input id="en" size="3" value="2"> Exit <input id="ex" size="3" value="0.5">
+ Stop <input id="st" size="3" value="4"> Cost bps/leg/side <input id="co" size="3" value="10"> <button onclick="pair()">Run backtest</button>
+ <button onclick="res&&csv(res.trades,'ledger')">Export ledger</button> <button onclick="walk()">Walk-forward</button><div class="msg" id="pm"></div>
+ <div class="g"><div id="c1"></div><div id="c2"></div><div id="c3"></div><div id="c4"></div></div><div id="led"></div><div class="msg" id="wm"></div><div id="wf"></div><div id="wc" style="height:260px"></div></section>
+<section id="s7"><button onclick="study()">Run universe study</button> <button onclick="R&&csv(R.windows,'study_windows')">Export windows</button> <button onclick="R&&csv(R.pairs,'study_pairs')">Export pairs</button>
+<div class="msg">Fixed rules: 252-day selection, 126-day test, BH adjusted p&lt;0.05, half-life 2–60, entry 2 / exit 0.5 / stop 4.</div><div class="msg" id="sm"></div><div id="sw"></div><div id="sp"></div></section></main></div>
+<script>
+const $=i=>document.getElementById(i);let rows=[],res,q="",key="p_adj",dir=1;
+['Data Terminal','Pair Discovery','Pair Workspace','Market Overview','ML Research','Futures Execution','Risk Analytics','Universe Study'].forEach((n,i)=>{
+ if(i>2&&i<7)return;const d=document.createElement('div');d.textContent=n+(i>2&&i<7?' · not built':'');d.id='n'+i;if(i>2&&i<7)d.className='off';else d.onclick=()=>tab(i);$('nav').append(d)});
+function tab(i){for(const j of [0,1,2,7]){$('s'+j).className=j==i?'on':'';$('n'+j).className=j==i?'on':''}if(i==2&&res)plot()}
+const esc=v=>String(v).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const fmt=v=>v==null?'–':typeof v=='number'?(Number.isInteger(v)?v:v.toFixed(3)):esc(v);
+const table=(r,c)=>r.length?`<table><thead><tr>${c.map(k=>`<th data-k="${k}">${k}</th>`).join('')}</tr></thead><tbody>${r.map((x,i)=>`<tr data-i="${i}">${c.map(k=>`<td>${fmt(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`:'<div class="msg">No records.</div>';
+async function api(u,o){const r=await fetch(u,o),j=await r.json();if(!r.ok)throw Error(JSON.stringify(j.detail));return j}
+async function status(){const s=await api('/api/status');$('hd').textContent=`Data date ${s.latest||'none'} · ${s.days} days · F&O universe ${s.fo_universe.length}`;
+ $('job').textContent=(s.job.running?`Fetching ${s.job.done}/${s.job.total}. `:'')+s.job.message;$('hist').innerHTML=table(s.history,['date','segment','rows','status','retrieved','source'])}
+async function go(){try{await api(`/api/fetch?start=${$('from').value}&end=${$('to').value}`,{method:'POST'})}catch(e){$('job').textContent=e.message}}
+async function imp(){for(const f of $('file').files){const d=new FormData();d.append('file',f);try{await api('/api/import',{method:'POST',body:d})}catch(e){alert(f.name+': '+e.message)}}status()}
+async function review(u){const list=u?(await api('/api/universe')).join(','):$('sym').value;const s=await api('/api/review?symbols='+encodeURIComponent(list));
+ $('rev').innerHTML='<div class="msg">Unreviewed moves above 20% (symbols from Pair Discovery). Check each against company announcements. Factor multiplies EARLIER prices; 1 = genuine market move.</div>'+
+ (s.jumps.map((j,i)=>`<div>${esc(j.symbol)} ${j.ex_date} · price ratio ${j.price_ratio.toFixed(3)} · factor <input id="f${i}" size="6" value="${j.suggested??''}"> <button data-i="${i}">Confirm</button></div>`).join('')||'<div>None.</div>')+
+ '<div class="msg">Date gaps over 5 days</div>'+table(s.gaps,['after','before']);
+ $('rev').querySelectorAll('button').forEach(b=>b.onclick=async()=>{const j=s.jumps[b.dataset.i],f=$('f'+b.dataset.i).value;if(!f)return alert('Enter a factor');
+  try{await api(`/api/action?symbol=${encodeURIComponent(j.symbol)}&ex_date=${j.ex_date}&factor=${f}`,{method:'POST'});review(u)}catch(e){alert(e.message)}})}
+async function walk(){$('wm').textContent='Running walk-forward…';try{const w=await api(`/api/walkforward?a=${encodeURIComponent($('a').value.toUpperCase())}&b=${encodeURIComponent($('bb').value.toUpperCase())}&entry=${$('en').value}&exit=${$('ex').value}&stop=${$('st').value}&cost_bps=${$('co').value}`);
+ $('wm').textContent=`Walk-forward (theoretical): ${w.folds.filter(f=>f.passed).length} of ${w.folds.length} windows passed. Total return ${((w.equity.at(-1)-1)*100).toFixed(2)}%. Trades only in passed windows.`;
+ $('wf').innerHTML=table(w.folds,['formation_from','test_from','test_to','p','beta','half_life','passed','trades','ret']);
+ Plotly.newPlot('wc',[{x:w.dates,y:w.equity,line:{color:'#3ddc84',width:1}}],{title:{text:'Walk-forward equity',font:{size:12}},paper_bgcolor:'#0b1018',plot_bgcolor:'#0b1018',font:{color:'#c9d1dc',size:10},margin:{l:40,r:8,t:28,b:28}},{responsive:true})}catch(e){$('wm').textContent=e.message}}
+let R;async function poll(){const d=await api('/api/study');R=d.result;$('sm').textContent=d.job.message+(R?` · Last run ${R.run}: ${R.verdict}`:'');
+ if(R){$('sw').innerHTML=table(R.windows,['window','test_from','test_to','tested','selected','ret_10bps','ret_20bps']);$('sp').innerHTML=table(R.pairs,['window','a','b','sector','p','beta','half_life','trades','ret_10bps','ret_20bps'])}
+ if(d.job.running)setTimeout(poll,3000)}
+async function study(){try{await api('/api/study',{method:'POST'});poll()}catch(e){$('sm').textContent=e.message}}
+async function disc(){$('dm').textContent='Running…';try{rows=await api('/api/discover?symbols='+encodeURIComponent($('sym').value));$('dm').textContent=rows.length+' pairs tested';draw()}catch(e){$('dm').textContent=e.message}}
+function draw(){const v=rows.filter(r=>(r.a+' '+r.b).includes(q)).sort((x,y)=>(x[key]>y[key]?1:-1)*dir);
+ $('pairs').innerHTML=table(v,['a','b','obs','corr','p','p_adj','beta','half_life','spread_vol','z','suspect','eligible']);
+ $('pairs').querySelectorAll('th').forEach(h=>h.onclick=()=>{dir=key==h.dataset.k?-dir:1;key=h.dataset.k;draw()});
+ $('pairs').querySelectorAll('tbody tr').forEach(t=>t.onclick=()=>{const r=v[t.dataset.i];$('a').value=r.a;$('bb').value=r.b;tab(2);pair()})}
+async function pair(){$('wm').textContent='';$('wf').innerHTML='';Plotly.purge('wc');$('pm').textContent='Running…';try{res=await api(`/api/pair?a=${encodeURIComponent($('a').value.toUpperCase())}&b=${encodeURIComponent($('bb').value.toUpperCase())}&entry=${$('en').value}&exit=${$('ex').value}&stop=${$('st').value}&cost_bps=${$('co').value}`);
+ const s=res.stats;$('pm').textContent=`THEORETICAL, out of sample from ${res.split}. β ${fmt(res.beta)} · half-life ${fmt(res.half_life)} · return ${(s.total_return*100).toFixed(2)}% · max DD ${(s.max_drawdown*100).toFixed(2)}% · Sharpe ${fmt(s.sharpe)} · trades ${s.trades} · win rate ${fmt(s.win_rate)}`+(res.suspects.length?` · WARNING unadjusted price jump: ${res.suspects}`:'');
+ plot();$('led').innerHTML=table(res.trades,['entry','exit','side','days','reason','ret'])}catch(e){$('pm').textContent=e.message}}
+function plot(){const d=res.dates,L=t=>({title:{text:t,font:{size:12}},paper_bgcolor:'#0b1018',plot_bgcolor:'#0b1018',font:{color:'#c9d1dc',size:10},margin:{l:40,r:8,t:28,b:28},xaxis:{gridcolor:'#1d2635'},yaxis:{gridcolor:'#1d2635'},showlegend:true,legend:{orientation:'h'}}),l=(x,y,n,c)=>({x,y,name:n,line:{color:c,width:1}}),o={responsive:true};
+ Plotly.newPlot('c1',[l(d,res.na,res.a,'#4fd1e8'),l(d,res.nb,res.b,'#ffb000')],L('Normalised price'),o);
+ const h=[+$('en').value,-$('en').value].map(y=>({type:'line',xref:'paper',x0:0,x1:1,y0:y,y1:y,line:{color:'#ffb000',dash:'dot',width:1}}));
+ Plotly.newPlot('c2',[l(d,res.z,'z','#4fd1e8')],{...L('Spread z-score'),shapes:h},o);
+ Plotly.newPlot('c3',[l(res.eq_dates,res.equity,'equity','#3ddc84')],L('Equity (start = 1)'),o);
+ let m=0;Plotly.newPlot('c4',[l(res.eq_dates,res.equity.map(v=>(m=Math.max(m,v),v/m-1)),'drawdown','#ff5c5c')],L('Drawdown'),o)}
+const csv=(r,n)=>{if(!r.length)return;const k=Object.keys(r[0]),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([[k,...r.map(x=>k.map(i=>x[i]))].join('\n')]));a.download=n+'.csv';a.click()};
+$('to').valueAsDate=new Date();$('from').valueAsDate=new Date(Date.now()-63072e6);tab(0);status();poll();setInterval(status,4000);
+</script>
